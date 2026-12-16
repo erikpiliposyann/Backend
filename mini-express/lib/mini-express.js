@@ -214,3 +214,54 @@ export default function miniExpress () {
     return app;
 }
 
+miniExpress.json = function(options = {}) {
+    const limit = options.limit ?? 100 * 1024;
+
+    return function jsonParser(req, res, next) {
+        const type = req.headers['content-type'] || '';
+            if (!type.includes('application/json')) {
+            return next();
+        }
+
+        let size = 0;
+        let done = false;
+        const chunks = [];
+
+        req.on('data', chunk => {
+            if (done) return;
+            size += chunk.length;
+
+            if (size > limit) {
+                done = true;
+                const err = new Error('Body too large');
+                err.status = 413;
+                next(err);
+                req.resume();  
+                return;
+            }
+            chunks.push(chunk);
+        });
+
+        req.on('end', () => { 
+            if (done) return;
+            
+            const raw = Buffer.concat(chunks).toString('utf8');
+
+            if((raw.trim() === ''))  {
+                req.body = {};
+                next();
+                return;
+            }
+
+            try {
+                req.body = JSON.parse(raw);
+            } catch (parseErr) {
+                const err = new Error('Invalid JSON');
+                err.status = 400;
+                return next(err);
+            }
+            next();
+        }) 
+    };
+};
+
