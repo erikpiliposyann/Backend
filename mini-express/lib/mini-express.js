@@ -107,27 +107,58 @@ export default function miniExpress () {
 
         
         let index = 0;
+        let currentError;
 
-        function next() {
+        function next(err) {
+            if (err) currentError = err;
+
             while (index < stack.length) {
                 const layer = stack[index];
                 index++;
 
+                const isErrorHandler = layer.handler.length === 4;
+
+                if (currentError && !isErrorHandler) {
+                    continue;
+                } else if(!currentError && isErrorHandler) {
+                    continue;
+                }
+               
                 if (layer.method === null) {
                     if (!prefixMatches(layer.path, req.path)) continue;
-                    return layer.handler(req, res, next);
                 } else {
                     if (layer.method !== req.method) continue;
                     const params = matchPath(layer.path, req.path);
                     if (params === null) continue;
                     req.params = params;
-                    return layer.handler(req, res, next);
+                }
+
+               try {
+                    const result = isErrorHandler
+                        ? layer.handler(currentError, req, res, next)
+                        : layer.handler(req, res, next);
+                    if (result && typeof result.catch === 'function') {
+                        result.catch(next);
+                    }
+                        return;
+                } catch (err) {
+                    return next(err);
                 }
             }
 
-            res.status(404).json({ error: `Cannot ${req.method} ${req.path}` });
-        }
+            if (!currentError) {
+                res.status(404).json({ error: `Cannot ${req.method} ${req.path}` });
+                return;
+            } 
 
+            console.error(currentError);
+            const status = currentError.status;
+            if (status && status < 500) {
+                res.status(status).json({ error: currentError.message });
+            } else {
+                res.status(500).json({ error: 'Internal Server Error' });
+            }       
+        }
         next();
     }
 
