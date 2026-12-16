@@ -1,7 +1,7 @@
 import http from 'node:http'
 
 export default function miniExpress () {
-    const routingArray = [];
+    const stack = [];
 
     function parseQuery(searchParams) {
         const result = {};
@@ -37,6 +37,12 @@ export default function miniExpress () {
         }
 
         return params;
+    }
+
+    function prefixMatches(prefix, reqPath) {
+        if (prefix === '/') return true;
+        
+        return reqPath === prefix || reqPath.startsWith(prefix + '/');
     }
 
     function app(req, res) {
@@ -99,18 +105,30 @@ export default function miniExpress () {
             return res;
         }
 
-        for (const route of routingArray) {
-            if (route.method !== req.method) continue;
-            const params = matchPath(route.path, req.path);
-            if (params === null) continue;
+        
+        let index = 0;
 
-            req.params = params;
+        function next() {
+            while (index < stack.length) {
+                const layer = stack[index];
+                index++;
 
-            route.handler(req, res);
-            return;
+                if (layer.method === null) {
+                    if (!prefixMatches(layer.path, req.path)) continue;
+                    return layer.handler(req, res, next);
+                } else {
+                    if (layer.method !== req.method) continue;
+                    const params = matchPath(layer.path, req.path);
+                    if (params === null) continue;
+                    req.params = params;
+                    return layer.handler(req, res, next);
+                }
+            }
+
+            res.status(404).json({ error: `Cannot ${req.method} ${req.path}` });
         }
 
-        res.status(404).json({ error: `Cannot ${req.method} ${req.path}` });
+        next();
     }
 
     app.listen = function(port) {
@@ -120,39 +138,47 @@ export default function miniExpress () {
     };
 
     function addRoute(method, path, handler) {
-        routingArray.push({
+        stack.push({
             'method' : method,
             'path' : path,
             'handler' : handler
         });
     }
 
-    app.get = function(path, handler) {
-        addRoute('GET', path, handler);
+    app.get = function(path, ...handlers) {
+        handlers.flat().forEach(h => addRoute('GET', path, h));
         return app;
     }
 
-    app.post = function(path, handler) {
-        addRoute('POST', path, handler);
+    app.post = function(path, ...handlers) {
+        handlers.flat().forEach(h => addRoute('POST', path, h));
         return app;
     }
 
-    app.put = function(path, handler) {
-        addRoute('PUT', path, handler);
+    app.put = function(path, ...handlers) {
+        handlers.flat().forEach(h => addRoute('PUT', path, h));
         return app;
     }
 
-    app.patch = function(path, handler) {
-        addRoute('PATCH', path, handler);
+    app.patch = function(path, ...handlers) {
+        handlers.flat().forEach(h => addRoute('PATCH', path, h));
         return app;
     }
 
-    app.delete = function(path, handler) {
-        addRoute('DELETE', path, handler);
+    app.delete = function(path, ...handlers) {
+        handlers.flat().forEach(h => addRoute('DELETE', path, h));
         return app;
     }
 
-
+    app.use = function(pathOrFn, fn) {
+        if (typeof  pathOrFn === 'string') {
+            addRoute(null, pathOrFn, fn);
+        } else {
+            addRoute(null, '/', pathOrFn);
+        }
+        
+        return app;
+    }
 
     return app;
 }
